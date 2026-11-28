@@ -124,5 +124,13 @@ assert.ok(wkRet.retiredAt);
 assert.ok(wkRet.trades.filter((t) => t.label.includes('20 週均線')).every((t) => t.date <= wkRet.retiredAt), 'no weekly trades after retiring');
 console.log(`PASS 20 週線出一半: ${halfStart ? '起始半部位、' : ''}出場 ${exits.length} 次／買回 ${backs.length} 次，累積期年化 ${wk.annualized.toFixed(2)}%（不再平衡 ${r.annualized.toFixed(2)}%），MDD 見 UI；退休 ${wkRet.retiredAt}，XIRR ${wkRet.annualized.toFixed(2)}%`);
 
+// ── 未滿一年：期間報酬（2026/1/28～11/25，使用者回報案例）──
+const short = runAliang73Backtest(prices, { ...settings, rungs: [10, 20, 30, 40, 50], startDate: '2026-01-28', endDate: '2026-11-25' });
+assert.ok(short.years < 1);
+assert.equal(short.totalReturn.toFixed(2), '9.82');
+assert.equal(short.benchTotalReturn.toFixed(2), '23.49');
+assert.ok(r.years > 1 && Math.abs(r.benchTotalReturn - (r.benchEnding / r.initial - 1) * 100) < 1e-9);
+console.log(`PASS 未滿一年: ${short.years.toFixed(3)} 年，期間報酬 ${short.totalReturn.toFixed(2)}%（0050 ${short.benchTotalReturn.toFixed(2)}%）`);
+
 // 配置合計不是 100% 要報錯
 assert.throws(() => runAliang73Backtest(prices, { ...settings, retire: { ...retireOff, enabled: true, mix: { leveraged: 50, nasdaq: 30, cash: 30 } } }), /100%/);

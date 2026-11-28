@@ -465,6 +465,10 @@ export function runAliang73Backtest(prices: Aliang73Prices, settings: Aliang73Se
     /** 沒有中途現金流時為 CAGR，否則為 XIRR */
     annualized,
     benchEnding,
+    /** 0050 同現金流的期間報酬：(期末＋已提領) ÷ 投入本金 − 1（提領金額與策略相同） */
+    benchTotalReturn: ((benchEnding + withdrawn) / invested - 1) * 100,
+    /** 回測期間長度（年） */
+    years,
     benchAnnualized,
     simple,
     dipCount: trades.filter((t) => t.label.startsWith('大跌加碼')).length,

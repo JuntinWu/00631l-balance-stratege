@@ -214,7 +214,9 @@ export default function Aliang73Strategy({ baseRows, leveragedRows }: {
       <div className="metrics">
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>投入本金 {money.format(result.invested)} 元{result.withdrawn > 0 && `・已提領 ${wan(result.withdrawn)}`}</p></article>
         <article className="metric"><span>總報酬率</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{percent(result.totalReturn)}</strong><p>（期末＋已提領）÷ 投入本金</p></article>
-        <article className="metric"><span>{result.simple ? '複合年化報酬率' : '年化報酬（XIRR）'}</span><strong className={result.annualized >= 0 ? 'positive' : 'negative'}>{percent(result.annualized)}</strong><p>0050 同現金流 {percent(result.benchAnnualized)}</p></article>
+        {result.years < 1
+          ? <article className="metric"><span>期間報酬（未滿一年，不年化）</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{percent(result.totalReturn)}</strong><p>0050 同現金流 {percent(result.benchTotalReturn)}・約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
+          : <article className="metric"><span>{result.simple ? '複合年化報酬率' : '年化報酬（XIRR）'}</span><strong className={result.annualized >= 0 ? 'positive' : 'negative'}>{percent(result.annualized)}</strong><p>0050 同現金流 {percent(result.benchAnnualized)}</p></article>}
         <DrawdownMetric points={drawdownPoints} />
         <article className="metric"><span>大跌加碼</span><strong>{result.dipCount}<small>次</small></strong><p>{applied.accumMode === 'weekly20' ? `20 週線出一半 ${result.exitCount} 次・` : ''}期末正二占比 {result.endingRatio.toFixed(1)}%</p></article>
       </div>
