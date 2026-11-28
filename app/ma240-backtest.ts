@@ -58,6 +58,10 @@ export type Ma240Result = {
   profit: number;
   totalReturn: number;
   cagr: number;
+  /** 回測期間長度（年） */
+  years: number;
+  /** 時間加權期間報酬（未年化） */
+  twrReturn: number;
   mdd: number;
   baseBuys: number;
   leveragedBuys: number;
@@ -223,6 +227,8 @@ export function runMa240Backtest(
     profit: ending - totalInvested,
     totalReturn: totalInvested ? (ending / totalInvested - 1) * 100 : 0,
     cagr: (Math.pow(Math.max(timeWeightedIndex, 0.000001), 1 / yearsElapsed) - 1) * 100,
+    years: yearsElapsed,
+    twrReturn: (timeWeightedIndex - 1) * 100,
     mdd: mdd * 100,
     baseBuys: buys.filter((buy) => buy.position === 'above').length,
     leveragedBuys: buys.filter((buy) => buy.position === 'below').length,

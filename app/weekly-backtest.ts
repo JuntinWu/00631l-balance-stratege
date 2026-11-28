@@ -156,6 +156,7 @@ export function runWeeklyBacktest(base: OhlcRow[], leveraged: OhlcRow[], setting
     ending: last.total,
     totalReturn: (last.total / initial - 1) * 100,
     cagr: ((last.total / initial) ** (1 / years) - 1) * 100,
+    years,
     dipCount: trades.filter((trade) => trade.label.startsWith('加碼')).length,
   };
 }

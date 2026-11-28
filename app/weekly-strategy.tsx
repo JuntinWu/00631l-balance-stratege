@@ -93,7 +93,9 @@ export default function WeeklyStrategy({ baseRows, leveragedRows }: {
       <div className="metrics">
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>起始 {money.format(result.initial)} 元</p></article>
         <article className="metric"><span>總報酬率</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{percent(result.totalReturn)}</strong></article>
-        <article className="metric"><span>複合年化報酬率</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{percent(result.cagr)}</strong></article>
+        {result.years < 1
+          ? <article className="metric"><span>期間報酬（未滿一年，不年化）</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{percent(result.totalReturn)}</strong><p>約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
+          : <article className="metric"><span>複合年化報酬率</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{percent(result.cagr)}</strong></article>}
         <DrawdownMetric points={drawdownPoints} />
         <article className="metric"><span>階梯加碼</span><strong>{result.dipCount}<small>次</small></strong></article>
       </div>

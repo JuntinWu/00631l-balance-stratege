@@ -36,6 +36,8 @@ type Result = {
   annual: AnnualRow[];
   totalReturn: number;
   cagr: number;
+  /** 回測期間長度（年） */
+  years: number;
   mdd: number;
   initial: number;
   ending: number;
@@ -175,6 +177,7 @@ function runBacktest(rows: PriceRow[], settings: Settings): Result {
     annual,
     totalReturn: (ending / initial - 1) * 100,
     cagr: (Math.pow(ending / initial, 1 / yearsElapsed) - 1) * 100,
+    years: yearsElapsed,
     mdd: mdd * 100,
     initial,
     ending,
@@ -432,7 +435,9 @@ export default function Home() {
           <div className="metrics">
             <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>起始 {money.format(result.initial)} 元</p></article>
             <article className="metric"><span>總報酬率</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{pct(result.totalReturn)}</strong></article>
-            <article className="metric"><span>CAGR 年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{pct(result.cagr)}</strong></article>
+            {result.years < 1
+              ? <article className="metric"><span>期間報酬（未滿一年，不年化）</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{pct(result.totalReturn)}</strong><p>約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
+              : <article className="metric"><span>CAGR 年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{pct(result.cagr)}</strong></article>}
             <DrawdownMetric points={result.curve.map((point) => ({ date: point.date, value: point.total }))} />
             <article className="metric"><span>再平衡次數</span><strong>{Math.max(0, result.trades.length - 1)}<small>次</small></strong></article>
           </div>

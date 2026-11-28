@@ -203,12 +203,17 @@ export default function Ryan404020Strategy({ baseRows, leveragedRows, qqqRows }:
       <button className="run-button" onClick={() => execute()} disabled={!baseRows.length || !leveragedRows.length || !qqqRows.length}><span>▶</span>執行 40 / 40 / 20 回測<small>0050／00631L 交易，QQQ 只作跨市場訊號</small></button>
     </section>
 
-    {result && <section className="results" id="ryan-results" ref={resultRef}>
+    {result && (() => {
+      const short = result.years < 1;
+      const rateLabel = short ? '期間報酬（未年化）' : 'CAGR';
+      return <section className="results" id="ryan-results" ref={resultRef}>
       <div className="results-head"><div><p className="eyebrow">40 / 40 / 20 × 240 SMA</p><h2>回測結果</h2></div><div className="strategy-chip">40% 0050・40% 00631L<b>20% 保命現金</b></div></div>
       <div className="metrics ryan-metrics">
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>起始 {money.format(settings.initialWan * 10_000)} 元</p></article>
         <article className="metric"><span>總報酬率</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{signedPct(result.totalReturn)}</strong></article>
-        <article className="metric"><span>CAGR 年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{signedPct(result.cagr)}</strong></article>
+        {short
+          ? <article className="metric"><span>期間報酬（未滿一年，不年化）</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{signedPct(result.totalReturn)}</strong><p>約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
+          : <article className="metric"><span>CAGR 年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{signedPct(result.cagr)}</strong></article>}
         <DrawdownMetric points={result.curve.map((point) => ({ date: point.date, value: point.total }))} />
         <article className="metric"><span>上漲年度</span><strong>{result.positiveYears}<small> / {result.annual.length}</small></strong></article>
       </div>
@@ -216,10 +221,10 @@ export default function Ryan404020Strategy({ baseRows, leveragedRows, qqqRows }:
       <article className="panel chart-panel"><div className="panel-title"><h3>策略與基準資產曲線</h3><span>各基準使用相同起始資金。0050 採含息還原價，50/50 基準每年首個交易日再平衡。</span></div><ComparisonChart points={result.curve} /></article>
       <article className="panel drawdown-panel"><div className="panel-title"><h3>資產最大回撤</h3><span>40 / 40 / 20 組合每日距離歷史前高的金額差</span></div><DrawdownChart points={result.curve.map((point) => ({ date: point.date, value: point.total }))} label="40 / 40 / 20 均線策略資產回撤" /></article>
       <div className="benchmark-grid">
-        <article className="benchmark-card featured"><span>40 / 40 / 20</span><strong>{signedPct(result.cagr)}</strong><p>CAGR・MDD −{result.mdd.toFixed(2)}%</p></article>
-        <article className="benchmark-card"><span>100% 0050</span><strong>{signedPct(result.comparisons.base.cagr)}</strong><p>CAGR・MDD −{result.comparisons.base.mdd.toFixed(2)}%</p></article>
-        <article className="benchmark-card"><span>100% 00631L</span><strong>{signedPct(result.comparisons.leveraged.cagr)}</strong><p>CAGR・MDD −{result.comparisons.leveraged.mdd.toFixed(2)}%</p></article>
-        <article className="benchmark-card"><span>50% 正二＋50% 現金</span><strong>{signedPct(result.comparisons.half.cagr)}</strong><p>CAGR・MDD −{result.comparisons.half.mdd.toFixed(2)}%</p></article>
+        <article className="benchmark-card featured"><span>40 / 40 / 20</span><strong>{signedPct(short ? result.totalReturn : result.cagr)}</strong><p>{rateLabel}・MDD −{result.mdd.toFixed(2)}%</p></article>
+        <article className="benchmark-card"><span>100% 0050</span><strong>{signedPct(short ? result.comparisons.base.periodReturn : result.comparisons.base.cagr)}</strong><p>{rateLabel}・MDD −{result.comparisons.base.mdd.toFixed(2)}%</p></article>
+        <article className="benchmark-card"><span>100% 00631L</span><strong>{signedPct(short ? result.comparisons.leveraged.periodReturn : result.comparisons.leveraged.cagr)}</strong><p>{rateLabel}・MDD −{result.comparisons.leveraged.mdd.toFixed(2)}%</p></article>
+        <article className="benchmark-card"><span>50% 正二＋50% 現金</span><strong>{signedPct(short ? result.comparisons.half.periodReturn : result.comparisons.half.cagr)}</strong><p>{rateLabel}・MDD −{result.comparisons.half.mdd.toFixed(2)}%</p></article>
       </div>
 
       <div className="two-column ryan-columns">
@@ -237,7 +242,8 @@ export default function Ryan404020Strategy({ baseRows, leveragedRows, qqqRows }:
         <div className="table-wrap"><table><thead><tr><th>日期</th><th>事件</th><th>訊號</th><th>0050 乖離</th><th>0050</th><th>00631L</th><th>交易金額</th></tr></thead><tbody>{result.events.map((event, index) => <tr key={`${event.date}-${event.kind}-${index}`}><td>{event.date.replaceAll('-', '/')}</td><td className={event.kind === 'exit' || event.kind === 'rebalance-sell' ? 'sell' : event.kind === 'reentry' || event.kind === 'rebalance-buy' ? 'leverage-buy' : 'buy'}>{eventLabel(event.kind)}</td><td>{event.signal}</td><td className={event.deviationPct >= 0 ? 'positive' : 'negative'}>{signedPct(event.deviationPct)}</td><td>{event.basePrice.toFixed(2)}</td><td>{event.leveragedPrice.toFixed(2)}</td><td>{money.format(event.amount)} 元</td></tr>)}</tbody></table></div>
       </details>
       <p className="backtest-note">資料範圍受 00631L 上市日限制。0050 採含息還原價，兩檔台股 ETF 均已還原分割，QQQ 日線來自 Yahoo Finance。回測未納入匯率、現金利息與滑價。歷史績效不代表未來報酬。</p>
-    </section>}
+    </section>;
+    })()}
 
     <section className="method" id="ryan-method"><div><span>03</span><h2>回測口徑</h2></div><ol><li><b>固定底倉與保命金</b><p>起始以 40% 買 0050、40% 買 00631L、20% 留現金；底倉與保命金不參與換倉。</p></li><li><b>門檻再平衡</b><p>多頭模式下，00631L 相對前次基準價跨越設定漲跌幅時，將正二調回總資產 40%；賣出進入備戰現金，買進不動用保命現金。</p></li><li><b>收盤確認、次日成交</b><p>單日 ±5% 訊號以當日收盤成交；連續三日 ±3% 訊號於下一個共同交易日開盤成交，避免偷看未來。</p></li><li><b>QQQ 採已知資訊</b><p>每個台股交易日使用日期早於該日、最近一筆可得的 QQQ 收盤與 240MA；低於 −10% 時清空 00631L，未解除時不重新進場。</p></li><li><b>微笑曲線按循環控管</b><p>正二撤退後，以撤退當下總資產為階梯金額基準；左側每階 5%、右側每階 2%，各方向同一階只買一次，且以可用備戰金為上限。</p></li><li><b>基準保持可比較</b><p>0050 與 00631L 基準皆為起始一次買進；50/50 基準每年首個交易日調回正二與現金各半，三者均計入相同交易成本。</p></li></ol></section>
     <p className="video-source">策略規則整理自 YouTube 頻道「上班靠工資下班靠投資」：<a href="https://www.youtube.com/watch?v=gHrSgY-fUp4" target="_blank" rel="noreferrer">觀看原始影片 ↗</a></p>

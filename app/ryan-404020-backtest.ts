@@ -52,6 +52,8 @@ export type RyanResult = {
   ending: number;
   totalReturn: number;
   cagr: number;
+  /** 回測期間長度（年） */
+  years: number;
   mdd: number;
   positiveYears: number;
   exitCount: number;
@@ -62,9 +64,9 @@ export type RyanResult = {
   rebalanceCount: number;
   endingWeights: { core: number; tacticalBase: number; leveraged: number; reserve: number; tacticalCash: number };
   comparisons: {
-    base: { ending: number; cagr: number; mdd: number };
-    leveraged: { ending: number; cagr: number; mdd: number };
-    half: { ending: number; cagr: number; mdd: number };
+    base: { ending: number; cagr: number; mdd: number; periodReturn: number };
+    leveraged: { ending: number; cagr: number; mdd: number; periodReturn: number };
+    half: { ending: number; cagr: number; mdd: number; periodReturn: number };
   };
 };
 
@@ -136,6 +138,8 @@ const summarize = (values: number[], initial: number, years: number) => {
     ending,
     cagr: (Math.pow(Math.max(ending / initial, 0.000001), 1 / years) - 1) * 100,
     mdd: mdd * 100,
+    /** 期間報酬（未年化） */
+    periodReturn: (ending / initial - 1) * 100,
   };
 };
 
@@ -442,6 +446,7 @@ export function runRyan404020Backtest(
     ending: summary.ending,
     totalReturn: (summary.ending / initial - 1) * 100,
     cagr: summary.cagr,
+    years,
     mdd: summary.mdd,
     positiveYears: annual.filter((row) => row.returnPct > 0).length,
     exitCount: events.filter((event) => event.kind === 'exit').length,

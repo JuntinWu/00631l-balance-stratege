@@ -186,7 +186,9 @@ export default function Ma240Strategy({ baseRows, leveragedRows }: { baseRows: O
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>累計投入 {money.format(result.totalInvested)} 元</p></article>
         <article className="metric"><span>累計損益</span><strong className={result.profit >= 0 ? 'positive' : 'negative'}>{result.profit >= 0 ? '+' : ''}{money.format(result.profit)}</strong></article>
         <article className="metric"><span>投入報酬率</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{signedPct(result.totalReturn)}</strong></article>
-        <article className="metric"><span>時間加權年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{signedPct(result.cagr)}</strong></article>
+        {result.years < 1
+          ? <article className="metric"><span>時間加權期間報酬（未滿一年，不年化）</span><strong className={result.twrReturn >= 0 ? 'positive' : 'negative'}>{signedPct(result.twrReturn)}</strong><p>約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
+          : <article className="metric"><span>時間加權年化</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{signedPct(result.cagr)}</strong></article>}
         <DrawdownMetric points={result.curve.map((point) => ({ date: point.date, value: point.total }))} />
       </div>
       <article className="panel chart-panel"><div className="panel-title"><h3>資產成長曲線</h3><span>0050 基準在相同日期投入同樣的起始本金與每月加碼，採含息還原價及相同買進手續費</span></div><PortfolioChart points={result.curve} /></article>
