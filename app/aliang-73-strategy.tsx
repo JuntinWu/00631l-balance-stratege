@@ -5,6 +5,7 @@ import { runAliang73Backtest, type Aliang73Prices, type Aliang73Settings } from 
 import LineChart from './asset-chart';
 import DrawdownChart, { DrawdownMetric } from './drawdown-chart';
 import { adjust00662ForSplits, adjust00685LForSplits, type OhlcRow } from './price-adjustments';
+import { extendWithLive } from './live-prices';
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
@@ -95,7 +96,9 @@ export default function Aliang73Strategy({ baseRows, leveragedRows }: {
     Promise.all(['00685L', '00662', '00865B'].map(async (name) => {
       const response = await fetch(`${BASE_PATH}/data/${name}.json`);
       if (!response.ok) throw new Error(name);
-      return response.json() as Promise<OhlcRow[]>;
+      const rows = await response.json() as OhlcRow[];
+      // 即時補齊內建 JSON 之後的收盤價；失敗就沿用內建資料
+      return (await extendWithLive(name, rows)).rows;
     }))
       .then(([l685, nasdaq, bond]) => {
         if (alive) setExtra({ l685: adjust00685LForSplits(l685).rows, nasdaq: adjust00662ForSplits(nasdaq).rows, bond });

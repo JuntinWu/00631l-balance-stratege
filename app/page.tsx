@@ -9,6 +9,7 @@ import Ryan404020Strategy from './ryan-404020-strategy';
 import Aliang73Strategy from './aliang-73-strategy';
 import WeeklyStrategy from './weekly-strategy';
 import { adjust0050ForSplits, adjust00631LForSplits, type OhlcRow } from './price-adjustments';
+import { extendWithLive } from './live-prices';
 
 type PriceRow = OhlcRow;
 type Settings = {
@@ -228,6 +229,8 @@ export default function Home() {
   const [endDate, setEndDate] = useState('2026-09-09');
   const [result, setResult] = useState<Result | null>(null);
   const [status, setStatus] = useState('正在載入 00631L 歷史資料…');
+  // 資料日期：內建 JSON 最後一天 → 即時補齊後的最後一天
+  const [dataAsOf, setDataAsOf] = useState<{ date: string; added: number; note: string } | null>(null);
   const [error, setError] = useState('');
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -253,9 +256,20 @@ export default function Home() {
           baseResponse.json() as Promise<PriceRow[]>,
           qqqResponse.json() as Promise<PriceRow[]>,
         ]);
+        // 即時補齊內建 JSON 之後的收盤價（FinMind）；失敗就沿用內建資料
+        const [liveLeveraged, liveBase] = await Promise.all([
+          extendWithLive('00631L', rawLeveraged),
+          extendWithLive('0050', rawBase, true),
+        ]);
+        const notes = [liveLeveraged.error, liveBase.error].filter(Boolean).join('；');
+        setDataAsOf({
+          date: liveLeveraged.lastDate < liveBase.lastDate ? liveLeveraged.lastDate : liveBase.lastDate,
+          added: Math.max(liveLeveraged.added, liveBase.added),
+          note: notes,
+        });
         return {
-          leveraged: adjust00631LForSplits(rawLeveraged),
-          base: adjust0050ForSplits(rawBase),
+          leveraged: adjust00631LForSplits(liveLeveraged.rows),
+          base: adjust0050ForSplits(liveBase.rows),
           qqq,
         };
       })
@@ -337,7 +351,7 @@ export default function Home() {
       <header className="topbar">
         <a className="brand" href="#top" aria-label="00631L 回測策略首頁"><span className="brand-mark">回</span><span>00631L 回測策略</span></a>
         <nav aria-label="頁面導覽"><a href={navTargets[0]}>策略設定</a><a href={navTargets[1]}>回測結果</a><a href={navTargets[2]}>計算說明</a></nav>
-        <span className="status-pill"><i />本機運算，不上傳資料</span>
+        <span className="status-pill" title={dataAsOf?.note || (dataAsOf?.added ? `已即時補齊 ${dataAsOf.added} 個交易日（FinMind）` : '內建資料已是最新')}><i />{dataAsOf ? `收盤資料至 ${dataAsOf.date.replaceAll('-', '/')}${dataAsOf.note ? '（即時更新失敗）' : ''}` : '載入收盤資料中…'}</span>
       </header>
 
       <div className="page" id="top">

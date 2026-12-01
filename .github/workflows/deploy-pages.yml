@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # 每個交易日收盤後自動更新價格資料並重新部署
+  # 09:00 UTC = 台北 17:00（FinMind 日 K 通常已更新）；13:00 UTC = 台北 21:00 再補一次
+  schedule:
+    - cron: '0 9 * * 1-5'
+    - cron: '0 13 * * 1-5'
 
 permissions:
-  contents: read
+  contents: write # 排程更新後把 public/data 寫回 repo
   pages: write
   id-token: write
 
@@ -24,6 +29,23 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Update price data
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        # 上游暫時失敗時沿用 repo 內的資料照常部署（網頁載入時仍會即時補齊）
+        continue-on-error: true
+        run: npm run update:data
+      - name: Commit updated data
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data
+          if git diff --cached --quiet; then
+            echo "價格資料沒有變動"
+          else
+            git commit -m "data: update prices ($(node -p "require('./public/data/0050.json').at(-1).date"))"
+            git push
+          fi
       - run: npm run test:strategy
       - run: npx next build
         env:
