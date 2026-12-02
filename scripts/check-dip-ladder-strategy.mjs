@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { adjust00631LForSplits } from '../app/price-adjustments.ts';
+import { adjust0050ForSplits, adjust00631LForSplits } from '../app/price-adjustments.ts';
 import { projectLadder, runDipLadderBacktest } from '../app/dip-ladder-backtest.ts';
 
 const close = (actual, expected, tolerance, message) =>
@@ -8,7 +8,7 @@ const close = (actual, expected, tolerance, message) =>
 
 const article = {
   capitalWan: 1000, targetPct: 70, stepPct: 10, amountPct: 5, maxRungs: 5,
-  reference: 'start', refill: false, cashRatePct: 0,
+  reference: 'start', refill: false, maMode: 'off', cashRatePct: 0,
   commissionPct: 0, discount: 10, taxPct: 0, startDate: '2000-01-01', endDate: '2099-12-31',
 };
 
@@ -68,4 +68,30 @@ for (const variant of [{ refill: false }, { refill: true }, { reference: 'start'
   }
   console.log(`PASS ${JSON.stringify(variant)}: ${result.dipCount} dip buys, ${result.cycles.length} cycles, ending ${Math.round(result.ending / 1e4)} 萬 vs 七三不加碼 ${Math.round(result.hold.ending / 1e4)} 萬, MDD ${Math.round(result.mddAmount / 1e4)} 萬 vs ${Math.round(result.hold.mddAmount / 1e4)} 萬`);
 }
+// 4. 年線出一半（0050 240 日均線）
+const base = adjust0050ForSplits(JSON.parse(await readFile(new URL('../public/data/0050.json', import.meta.url), 'utf8'))).rows;
+assert.throws(() => runDipLadderBacktest(real, { ...settings, maMode: 'side' }, []), /0050/, 'needs 0050 data');
+const plain = runDipLadderBacktest(real, settings, base);
+for (const maMode of ['pool', 'side']) {
+  const result = runDipLadderBacktest(real, { ...settings, maMode }, base);
+  const signals = result.trades.filter((t) => t.kind === 'maSell' || t.kind === 'maBuy');
+  assert.ok(result.maExits > 10, 'the year line is crossed many times since 2014');
+  signals.forEach((t, i) => assert.equal(t.kind, i % 2 === 0 ? 'maSell' : 'maBuy', 'sells and buy-backs alternate'));
+  assert.ok(signals.filter((t) => t.kind === 'maSell').every((t, i, all) => i === 0 || t.date > all[i - 1].date));
+  assert.ok(result.curve.every((p) => p.asset >= 0 && p.cash >= -0.01), 'positions must never become negative');
+  if (maMode === 'side') {
+    // 另存的錢不拿來加碼：加碼次數和不用年線時一樣
+    assert.equal(result.dipCount, plain.dipCount, 'side money is never used by the ladder');
+  } else {
+    assert.ok(result.dipCount > plain.dipCount, 'pooled money gives the ladder more rungs');
+  }
+  // 2026/11 跌破年線那天 00631L 已經大跌，隔天開盤才賣
+  const nov = signals.find((t) => t.kind === 'maSell' && t.date >= '2026-11-01');
+  if (nov) assert.equal(nov.date, '2026-11-20', 'acts on the next open after the 11/19 close below the year line');
+  console.log(`PASS 年線 ${maMode}: 出一半 ${result.maExits} 次、加碼 ${result.dipCount} 次, ending ${Math.round(result.ending / 1e4)} 萬, MDD ${Math.round(result.mddAmount / 1e4)} 萬 (${result.mddPct.toFixed(1)}%)`);
+}
+// 起始已在年線下：只先買一半
+const belowStart = runDipLadderBacktest(real, { ...settings, maMode: 'side', startDate: '2026-11-20' }, base);
+close(belowStart.curve[0].ratio, 35, 0.5, 'start below the year line with half the 00631L');
+
 console.log('PASS: article model 536.41 萬 / 586.41 萬 / 88.55 元');

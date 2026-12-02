@@ -23,6 +23,7 @@ const defaults: DipLadderSettings = {
   maxRungs: 5,
   reference: 'peak',
   refill: false,
+  maMode: 'off',
   cashRatePct: 1,
   commissionPct: 0.1425,
   discount: 1.8,
@@ -37,9 +38,14 @@ const wan = (value: number) => `${(value / 10_000).toLocaleString('zh-TW', { min
 const slash = (date?: string) => date ? date.replaceAll('-', '/') : '—';
 const daysBetween = (from?: string, to?: string) => from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) : undefined;
 
-const COLORS = { total: '#d99a1e', hold: '#4786aa', dip: '#c34c3e' };
+const COLORS = { total: '#d99a1e', hold: '#4786aa', dip: '#c34c3e', exit: '#7b5d94' };
+const MA_LABEL: Record<DipLadderSettings['maMode'], string> = {
+  off: '不用年線',
+  pool: '跌破年線出一半・錢併入加碼現金',
+  side: '跌破年線出一半・錢另存',
+};
 
-function StrategyChart({ points, benchmark, log, dipDates }: { points: DipLadderPoint[]; benchmark: ReadonlyMap<string, number>; log: boolean; dipDates: ReadonlySet<string> }) {
+function StrategyChart({ points, benchmark, log, dipDates, exitDates }: { points: DipLadderPoint[]; benchmark: ReadonlyMap<string, number>; log: boolean; dipDates: ReadonlySet<string>; exitDates: ReadonlySet<string> }) {
   const width = 1080;
   const height = 330;
   const pad = { left: 70, right: 20, top: 22, bottom: 42 };
@@ -68,6 +74,7 @@ function StrategyChart({ points, benchmark, log, dipDates }: { points: DipLadder
   const ticks = [0, .25, .5, .75, 1].map((t) => log ? Math.exp(Math.log(min) + t * (Math.log(max) - Math.log(min))) : max * t);
   const dateTicks = [0, .25, .5, .75, 1].map((t) => Math.round(t * (points.length - 1)));
   const dipDays = points.map((point, index) => ({ point, index })).filter(({ point }) => dipDates.has(point.date));
+  const exitDays = points.map((point, index) => ({ point, index })).filter(({ point }) => exitDates.has(point.date));
   return <div className="chart-wrap">
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="低檔加碼、七三不加碼與 100% 持有 0050 的資產曲線">
       {ticks.map((tick) => <g key={tick}>
@@ -78,6 +85,7 @@ function StrategyChart({ points, benchmark, log, dipDates }: { points: DipLadder
       <path d={line((point) => benchmark.get(point.date))} fill="none" stroke={BASE_BENCHMARK_COLOR} strokeWidth="2.2" strokeDasharray="7 4" />
       <path d={line((point) => point.hold)} fill="none" stroke={COLORS.hold} strokeWidth="2.2" />
       <path d={line((point) => point.total)} fill="none" stroke={COLORS.total} strokeWidth="2.8" strokeLinejoin="round" />
+      {exitDays.map(({ point, index }) => <rect key={`exit-${point.date}`} x={x(index) - 4} y={y(point.total) - 4} width="8" height="8" fill={COLORS.exit} stroke="white" strokeWidth="1.2"><title>{`${slash(point.date)} 0050 跌破年線・賣出一半`}</title></rect>)}
       {dipDays.map(({ point, index }) => <circle key={point.date} cx={x(index)} cy={y(point.total)} r="4.5" fill={COLORS.dip} stroke="white" strokeWidth="1.5"><title>{`${slash(point.date)} 加碼・00631L ${point.price.toFixed(2)}`}</title></circle>)}
     </svg>
     <div className="legend">
@@ -85,6 +93,7 @@ function StrategyChart({ points, benchmark, log, dipDates }: { points: DipLadder
       <span><i style={{ background: COLORS.hold }} />七三不加碼</span>
       <span><i className="benchmark-swatch" style={{ color: BASE_BENCHMARK_COLOR }} />{BASE_BENCHMARK_LABEL}</span>
       <span><i style={{ background: COLORS.dip }} />加碼日</span>
+      {exitDays.length > 0 && <span><i style={{ background: COLORS.exit, borderRadius: 0 }} />年線出一半</span>}
     </div>
   </div>;
 }
@@ -109,6 +118,7 @@ function Projection({ state, settings, title, note }: {
             {projection.buys.map((buy, index) => <tr key={index}><td>{buy.price.toFixed(2)} 元</td><td className="negative">−{buy.dropPct.toFixed(0)}%</td><td>{buy.amount > 0 ? wan(buy.amount) : '現金不足'}</td><td>{wan(buy.value)}</td></tr>)}
             <tr className="total-row"><td>正二合計</td><td /><td /><td>{wan(projection.bottomAsset)}</td></tr>
             <tr className="total-row"><td>剩餘現金</td><td /><td /><td>{wan(projection.bottomCash)}</td></tr>
+            {(state.reserve ?? 0) > 1 && <tr className="total-row"><td>年線另存資金</td><td /><td /><td>{wan(state.reserve ?? 0)}<small className="muted-cell">（不拿來加碼）</small></td></tr>}
             <tr className="total-row"><td>總資產</td><td /><td /><td>{wan(projection.bottomTotal)}<small className="muted-cell">（{percent((projection.bottomTotal / state.refTotal - 1) * 100)}）</small></td></tr>
           </tbody>
         </table></div>
@@ -149,19 +159,20 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const startDate = draft.startDate || earliest;
   const endDate = draft.endDate || latest;
 
-  const { result, alternate, error } = useMemo(() => {
-    if (!leveragedRows.length) return { result: null, alternate: null, error: '' };
+  const { result, alternate, noMa, error } = useMemo(() => {
+    if (!leveragedRows.length) return { result: null, alternate: null, noMa: null, error: '' };
     const settings = { ...applied, startDate: applied.startDate || earliest, endDate: applied.endDate || latest };
     try {
       return {
-        result: runDipLadderBacktest(leveragedRows, settings),
-        alternate: runDipLadderBacktest(leveragedRows, { ...settings, refill: !settings.refill }),
+        result: runDipLadderBacktest(leveragedRows, settings, baseRows),
+        alternate: runDipLadderBacktest(leveragedRows, { ...settings, refill: !settings.refill }, baseRows),
+        noMa: settings.maMode === 'off' ? null : runDipLadderBacktest(leveragedRows, { ...settings, maMode: 'off' }, baseRows),
         error: '',
       };
     } catch (reason) {
-      return { result: null, alternate: null, error: reason instanceof Error ? reason.message : '回測失敗。' };
+      return { result: null, alternate: null, noMa: null, error: reason instanceof Error ? reason.message : '回測失敗。' };
     }
-  }, [applied, leveragedRows, earliest, latest]);
+  }, [applied, leveragedRows, baseRows, earliest, latest]);
 
   const benchmark = useMemo(() => result
     ? build0050Benchmark(result.curve, baseRows, result.initial, result.buyFee, 'close')
@@ -173,6 +184,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const drawdownPoints = useMemo(() => result?.curve.map((point) => ({ date: point.date, value: point.total })) ?? [], [result]);
   const ratioPoints = useMemo(() => result?.curve ?? [], [result]);
   const dipDates = useMemo(() => new Set(result?.trades.filter((trade) => trade.kind === 'dip' && trade.amount > 0).map((trade) => trade.date)), [result]);
+  const exitDates = useMemo(() => new Set(result?.trades.filter((trade) => trade.kind === 'maSell').map((trade) => trade.date)), [result]);
 
   const set = <K extends keyof DipLadderSettings>(key: K, value: DipLadderSettings[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const num = (key: 'capitalWan' | 'targetPct' | 'stepPct' | 'amountPct' | 'maxRungs' | 'cashRatePct' | 'commissionPct' | 'discount' | 'taxPct') =>
@@ -191,9 +203,12 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const emptyCycles = (result?.cycles.length ?? 0) - shownCycles.length;
   const inDrawdown = currentState ? currentState.price < currentState.refPrice - 1e-9 : false;
 
+  const refillNote = (refill: boolean) => refill ? '回到參考價補回現金' : '不補回現金（文章原版）';
+  const maNote = applied.maMode === 'off' ? '' : `・${MA_LABEL[applied.maMode]}`;
   const rows: Array<{ name: string; note: string; summary?: DipLadderSummary; highlight?: boolean }> = result && alternate ? [
-    { name: '低檔加碼', note: applied.refill ? '回到參考價補回現金' : '不補回現金（文章原版）', summary: result, highlight: true },
-    { name: '低檔加碼', note: applied.refill ? '不補回現金（文章原版）' : '回到參考價補回現金', summary: alternate },
+    { name: '低檔加碼', note: `${refillNote(applied.refill)}${maNote}`, summary: result, highlight: true },
+    { name: '低檔加碼', note: `${refillNote(!applied.refill)}${maNote}`, summary: alternate },
+    ...(noMa ? [{ name: '低檔加碼', note: `${refillNote(applied.refill)}・不用年線`, summary: noMa }] : []),
     { name: '七三不加碼', note: `${applied.targetPct}／${100 - applied.targetPct} 建倉後不動`, summary: result.hold },
     { name: '100% 0050', note: '同本金一次買進，含息還原', summary: benchmarkSummary },
   ] : [];
@@ -205,7 +220,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
         <div>
           <span>00631L 相對{draft.reference === 'peak' ? '收盤前高' : '起始價'}</span>
           <strong>每跌 {draft.stepPct} 個百分點，加碼 {money.format(rungAmount)} 萬</strong>
-          <p>起始 {draft.targetPct}% 正二、{100 - draft.targetPct}% 現金。最多加碼 {draft.maxRungs} 次，共 {money.format(rungAmount * draft.maxRungs)} 萬；{draft.refill ? '收盤回到參考價時賣出正二，把現金補回起始比例。' : '漲回去也不賣，現金用完就不再加碼。'}</p>
+          <p>起始 {draft.targetPct}% 正二、{100 - draft.targetPct}% 現金。最多加碼 {draft.maxRungs} 次，共 {money.format(rungAmount * draft.maxRungs)} 萬；{draft.refill ? '收盤回到參考價時賣出正二，把現金補回起始比例。' : '漲回去也不賣，現金用完就不再加碼。'}{draft.maMode !== 'off' && ' 另外，0050 跌破年線時先賣出一半正二，站回年線再買回。'}</p>
         </div>
         <ol style={{ gridTemplateColumns: `repeat(${Math.min(rungs.length, 5) || 1}, 1fr)` }}>
           {rungs.map((rung) => <li key={rung}><b>−{(rung * draft.stepPct).toFixed(0)}%</b><span>加碼 {money.format(rungAmount)} 萬</span><em>累計 {money.format(rungAmount * rung)} 萬</em></li>)}
@@ -248,6 +263,17 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
           </label>
           <p className="setting-help">以 00631L 收盤價判斷、以收盤價成交；同一天跌穿多階，每階各加碼一次。現金不夠一份時，投入剩下的現金。收盤回到參考價，本輪結束、階梯重新啟用。</p>
         </div>
+        <div className="setting-block">
+          <h3>年線防守（選項）</h3>
+          <div className="form-grid">
+            <label className="field ma-mode-field"><span>0050 跌破 240 日年線</span><div className="input-shell"><select value={draft.maMode} onChange={(event) => set('maMode', event.target.value as DipLadderSettings['maMode'])}>
+              <option value="off">不使用（文章原版）</option>
+              <option value="pool">出一半，賣的錢併入加碼現金</option>
+              <option value="side">出一半，賣的錢另存、站回才買回</option>
+            </select></div></label>
+          </div>
+          <p className="setting-help">0050 收盤跌破 240 日均線，下一個交易日開盤賣出一半正二；收盤站回年線，下一個交易日開盤買回。「併入加碼現金」時，賣得的錢可以拿來低檔加碼，站回年線時買回當初賣得的金額（以剩下的現金為限）；「另存」時這筆錢不碰，站回年線全數買回。起始日已在年線下，就只先買一半。0050 年線要累積 240 個交易日，2014/12 以前不判斷。</p>
+        </div>
         <details className="costs">
           <summary>交易成本設定 <span>買進 {(draft.commissionPct * draft.discount / 10).toFixed(4)}%・賣出另計證交稅 {draft.taxPct}%</span></summary>
           <div className="form-grid">
@@ -287,7 +313,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
     {result && <section className="results" id="dip-results" ref={resultRef}>
       <div className="results-head">
         <div><p className="eyebrow">BUY THE DIP LADDER</p><h2>回測結果</h2></div>
-        <div className="strategy-chip">{applied.targetPct}% 正二・每跌 {applied.stepPct}% 加碼 {applied.amountPct}%<b>{refName}・{applied.refill ? '回本補現金' : '不補現金'}</b></div>
+        <div className="strategy-chip">{applied.targetPct}% 正二・每跌 {applied.stepPct}% 加碼 {applied.amountPct}%<b>{refName}・{applied.refill ? '回本補現金' : '不補現金'}{applied.maMode !== 'off' ? `・年線出一半（${applied.maMode === 'pool' ? '併入現金' : '另存'}）` : ''}</b></div>
       </div>
       <div className="metrics">
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>起始 {money.format(result.initial)} 元</p></article>
@@ -296,11 +322,11 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
           ? <article className="metric"><span>期間報酬（未滿一年，不年化）</span><strong className={result.totalReturn >= 0 ? 'positive' : 'negative'}>{percent(result.totalReturn)}</strong><p>約 {Math.max(1, Math.round(result.years * 12))} 個月</p></article>
           : <article className="metric"><span>複合年化報酬率</span><strong className={result.cagr >= 0 ? 'positive' : 'negative'}>{percent(result.cagr)}</strong><p>七三不加碼 {percent(result.hold.cagr)}</p></article>}
         <DrawdownMetric points={drawdownPoints} />
-        <article className="metric"><span>低檔加碼</span><strong>{result.dipCount}<small>次</small></strong><p>期末現金 {compactMoney(currentState?.cash ?? 0)}・正二 {result.curve.at(-1)!.ratio.toFixed(1)}%</p></article>
+        <article className="metric"><span>低檔加碼</span><strong>{result.dipCount}<small>次</small></strong><p>{applied.maMode !== 'off' ? `年線出一半 ${result.maExits} 次・` : ''}期末現金 {compactMoney(result.curve.at(-1)!.cash)}・正二 {result.curve.at(-1)!.ratio.toFixed(1)}%</p></article>
       </div>
 
       <article className="panel">
-        <div className="panel-title"><h3>四種做法比較</h3><span>同一段期間、同樣起始資金</span></div>
+        <div className="panel-title"><h3>{rows.length} 種做法比較</h3><span>同一段期間、同樣起始資金</span></div>
         <div className="table-wrap"><table>
           <thead><tr><th>做法</th><th>說明</th><th>期末資產</th><th>{result.years < 1 ? '期間報酬' : '年化報酬'}</th><th>最大回撤金額</th><th>當時跌幅</th></tr></thead>
           <tbody>{rows.map((row) => <tr key={`${row.name}-${row.note}`} className={row.highlight ? 'highlight-row' : ''}>
@@ -319,7 +345,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
         <div className="panel-title"><h3>資產權益曲線</h3><span>
           <label className="inline-toggle"><input type="checkbox" checked={log} onChange={(event) => setLog(event.target.checked)} />對數刻度</label>
         </span></div>
-        <StrategyChart points={result.curve} benchmark={benchmark} log={log} dipDates={dipDates} />
+        <StrategyChart points={result.curve} benchmark={benchmark} log={log} dipDates={dipDates} exitDates={exitDates} />
       </article>
       <article className="panel drawdown-panel"><div className="panel-title"><h3>資產最大回撤</h3><span>每日總資產相對歷史前高的金額差</span></div><DrawdownChart points={drawdownPoints} label="低檔加碼策略資產回撤" /></article>
 
@@ -347,7 +373,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
       </details>
 
       <div className="two-column">
-        <article className="panel"><div className="panel-title"><h3>00631L 占比走勢</h3><span>加碼後上升，{applied.refill ? '回到參考價補回現金時下降' : '不會主動降回'}</span></div><LineChart points={ratioPoints} ratio /></article>
+        <article className="panel"><div className="panel-title"><h3>00631L 占比走勢</h3><span>加碼後上升，{applied.refill ? '回到參考價補回現金時下降' : '不會主動降回'}{applied.maMode !== 'off' ? '；跌破年線時減半' : ''}</span></div><LineChart points={ratioPoints} ratio /></article>
         <article className="panel annual-panel"><div className="panel-title"><h3>逐年報酬</h3><span>{result.annual.length} 個年度</span></div><div className="annual-list">{result.annual.map((row) => <div key={row.year}><b>{row.year}</b><span className={row.returnPct >= 0 ? 'positive' : 'negative'}>{percent(row.returnPct)}</span><em>{compactMoney(row.ending)}</em></div>)}</div></article>
       </div>
 
@@ -375,6 +401,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
         <li><b>階梯加碼</b><p>00631L 收盤價相對參考價每多跌一個級距（預設 10 個百分點），以當天收盤價加碼一份「起始資金 × 加碼比例」（預設 5%＝50 萬）。每階只觸發一次，同一天跌穿多階就各加碼一次；現金不足一份時投入剩下的現金。</p></li>
         <li><b>參考價與重新啟用</b><p>預設用收盤前高：收盤創新高就更新參考價。也可改成起始配置日的價格（文章原版），之後所有跌幅都以那天為準。收盤回到參考價時，本輪結束、階梯重新啟用。</p></li>
         <li><b>（選項）補回現金</b><p>收盤回到參考價、且本輪有加碼過時，賣出正二把配置調回起始比例，讓下一次大跌還有現金可用。賣出計入手續費與 0.1% 證交稅。</p></li>
+        <li><b>（選項）年線防守</b><p>0050 以含息還原價計算 240 日均線。收盤跌破年線，下一個交易日開盤賣出一半 00631L；收盤站回年線，下一個交易日開盤買回。賣得的錢可以併入加碼現金，或另外保留到站回年線才買回。賣出計入手續費與 0.1% 證交稅。</p></li>
         <li><b>回本判斷</b><p>參考日收盤後的總資產就是回本目標。「資產回本日」是總資產第一次回到這個金額的日子，和 00631L 收盤回到參考價的日子比較，就能看出逢低加碼讓資產提前多少天回本。</p></li>
         <li><b>腰斬試算</b><p>直接套用文章的簡化模型：價格依階梯一路跌到最後一階，再計算不同反彈價位的總資產與回本價。這個試算不含交易成本、利息與每日槓桿重設的波動耗損，真實路徑請看上面的回測。</p></li>
       </ol>
