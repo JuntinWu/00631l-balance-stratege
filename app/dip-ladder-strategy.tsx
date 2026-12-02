@@ -6,6 +6,7 @@ import LineChart, { BASE_BENCHMARK_COLOR, BASE_BENCHMARK_LABEL, compactMoney } f
 import DrawdownChart, { DrawdownMetric } from './drawdown-chart';
 import {
   projectLadder,
+  rungAmounts,
   runDipLadderBacktest,
   summarize,
   type DipLadderPoint,
@@ -24,6 +25,7 @@ const defaults: DipLadderSettings = {
   reference: 'peak',
   refill: false,
   maMode: 'off',
+  allocation: 'equal',
   cashRatePct: 1,
   commissionPct: 0.1425,
   discount: 1.8,
@@ -35,6 +37,7 @@ const defaults: DipLadderSettings = {
 const money = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 0 });
 const percent = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 const wan = (value: number) => `${(value / 10_000).toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 萬`;
+const wanShort = (yuan: number) => `${(yuan / 10_000).toLocaleString('zh-TW', { maximumFractionDigits: 2 })} 萬`;
 const slash = (date?: string) => date ? date.replaceAll('-', '/') : '—';
 const daysBetween = (from?: string, to?: string) => from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) : undefined;
 
@@ -159,18 +162,19 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const startDate = draft.startDate || earliest;
   const endDate = draft.endDate || latest;
 
-  const { result, alternate, noMa, error } = useMemo(() => {
-    if (!leveragedRows.length) return { result: null, alternate: null, noMa: null, error: '' };
+  const { result, alternate, noMa, otherAllocation, error } = useMemo(() => {
+    if (!leveragedRows.length) return { result: null, alternate: null, noMa: null, otherAllocation: null, error: '' };
     const settings = { ...applied, startDate: applied.startDate || earliest, endDate: applied.endDate || latest };
     try {
       return {
         result: runDipLadderBacktest(leveragedRows, settings, baseRows),
         alternate: runDipLadderBacktest(leveragedRows, { ...settings, refill: !settings.refill }, baseRows),
         noMa: settings.maMode === 'off' ? null : runDipLadderBacktest(leveragedRows, { ...settings, maMode: 'off' }, baseRows),
+        otherAllocation: runDipLadderBacktest(leveragedRows, { ...settings, allocation: settings.allocation === 'pyramid' ? 'equal' : 'pyramid' }, baseRows),
         error: '',
       };
     } catch (reason) {
-      return { result: null, alternate: null, noMa: null, error: reason instanceof Error ? reason.message : '回測失敗。' };
+      return { result: null, alternate: null, noMa: null, otherAllocation: null, error: reason instanceof Error ? reason.message : '回測失敗。' };
     }
   }, [applied, leveragedRows, baseRows, earliest, latest]);
 
@@ -190,7 +194,10 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const num = (key: 'capitalWan' | 'targetPct' | 'stepPct' | 'amountPct' | 'maxRungs' | 'cashRatePct' | 'commissionPct' | 'discount' | 'taxPct') =>
     (event: React.ChangeEvent<HTMLInputElement>) => set(key, Number(event.target.value));
   const rungs = Array.from({ length: Math.max(0, Math.min(20, Math.floor(draft.maxRungs) || 0)) }, (_, index) => index + 1);
-  const rungAmount = draft.capitalWan * draft.amountPct / 100;
+  const draftAmounts = rungAmounts({ ...draft, maxRungs: Math.max(1, rungs.length) });
+  const budgetWan = draftAmounts.reduce((sum, value) => sum + value, 0);
+  const isPyramid = draft.allocation === 'pyramid';
+  const unitYuan = draftAmounts[0] ?? 0;
   const refName = applied.reference === 'peak' ? '收盤前高' : '起始價';
 
   const freshState: LadderState | undefined = result ? (() => {
@@ -204,11 +211,13 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
   const inDrawdown = currentState ? currentState.price < currentState.refPrice - 1e-9 : false;
 
   const refillNote = (refill: boolean) => refill ? '回到參考價補回現金' : '不補回現金（文章原版）';
+  const allocName = (allocation: DipLadderSettings['allocation']) => allocation === 'pyramid' ? '金字塔加碼' : '低檔加碼';
   const maNote = applied.maMode === 'off' ? '' : `・${MA_LABEL[applied.maMode]}`;
   const rows: Array<{ name: string; note: string; summary?: DipLadderSummary; highlight?: boolean }> = result && alternate ? [
-    { name: '低檔加碼', note: `${refillNote(applied.refill)}${maNote}`, summary: result, highlight: true },
-    { name: '低檔加碼', note: `${refillNote(!applied.refill)}${maNote}`, summary: alternate },
-    ...(noMa ? [{ name: '低檔加碼', note: `${refillNote(applied.refill)}・不用年線`, summary: noMa }] : []),
+    { name: allocName(applied.allocation), note: `${refillNote(applied.refill)}${maNote}`, summary: result, highlight: true },
+    ...(otherAllocation ? [{ name: allocName(applied.allocation === 'pyramid' ? 'equal' : 'pyramid'), note: `${applied.allocation === 'pyramid' ? '每階平均' : '1:2:3:4:5'}・${refillNote(applied.refill)}${maNote}`, summary: otherAllocation }] : []),
+    { name: allocName(applied.allocation), note: `${refillNote(!applied.refill)}${maNote}`, summary: alternate },
+    ...(noMa ? [{ name: allocName(applied.allocation), note: `${refillNote(applied.refill)}・不用年線`, summary: noMa }] : []),
     { name: '七三不加碼', note: `${applied.targetPct}／${100 - applied.targetPct} 建倉後不動`, summary: result.hold },
     { name: '100% 0050', note: '同本金一次買進，含息還原', summary: benchmarkSummary },
   ] : [];
@@ -219,11 +228,11 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
       <div className="conversion-rule ladder-rule">
         <div>
           <span>00631L 相對{draft.reference === 'peak' ? '收盤前高' : '起始價'}</span>
-          <strong>每跌 {draft.stepPct} 個百分點，加碼 {money.format(rungAmount)} 萬</strong>
-          <p>起始 {draft.targetPct}% 正二、{100 - draft.targetPct}% 現金。最多加碼 {draft.maxRungs} 次，共 {money.format(rungAmount * draft.maxRungs)} 萬；{draft.refill ? '收盤回到參考價時賣出正二，把現金補回起始比例。' : '漲回去也不賣，現金用完就不再加碼。'}{draft.maMode !== 'off' && ' 另外，0050 跌破年線時先賣出一半正二，站回年線再買回。'}</p>
+          <strong>{isPyramid ? `每跌 ${draft.stepPct} 個百分點，多加碼一份（每份 ${wanShort(unitYuan)}）` : `每跌 ${draft.stepPct} 個百分點，加碼 ${wanShort(unitYuan)}`}</strong>
+          <p>起始 {draft.targetPct}% 正二、{100 - draft.targetPct}% 現金。最多加碼 {draft.maxRungs} 次，共 {wanShort(budgetWan)}{isPyramid ? `，按 ${rungs.join(':')} 越跌買越多` : ''}；{draft.refill ? '收盤回到參考價時賣出正二，把現金補回起始比例。' : '漲回去也不賣，現金用完就不再加碼。'}{draft.maMode !== 'off' && ' 另外，0050 跌破年線時先賣出一半正二，站回年線再買回。'}</p>
         </div>
         <ol style={{ gridTemplateColumns: `repeat(${Math.min(rungs.length, 5) || 1}, 1fr)` }}>
-          {rungs.map((rung) => <li key={rung}><b>−{(rung * draft.stepPct).toFixed(0)}%</b><span>加碼 {money.format(rungAmount)} 萬</span><em>累計 {money.format(rungAmount * rung)} 萬</em></li>)}
+          {rungs.map((rung) => <li key={rung}><b>−{(rung * draft.stepPct).toFixed(0)}%</b><span>{isPyramid ? `${rung} 份・` : ''}加碼 {wanShort(draftAmounts[rung - 1] ?? 0)}</span><em>累計 {wanShort(draftAmounts.slice(0, rung).reduce((sum, value) => sum + value, 0))}</em></li>)}
         </ol>
       </div>
       <form onSubmit={(event) => {
@@ -250,8 +259,12 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
           <h3>加碼階梯</h3>
           <div className="form-grid">
             <label className="field"><span>加碼級距</span><div className="input-shell"><input type="number" required min={1} max={50} step={1} value={draft.stepPct || ''} onChange={num('stepPct')} /><b>%</b></div></label>
-            <label className="field"><span>每次加碼（起始資金的）</span><div className="input-shell"><input type="number" required min={0.5} max={100} step={0.5} value={draft.amountPct || ''} onChange={num('amountPct')} /><b>%</b></div></label>
+            <label className="field"><span>{draft.allocation === 'pyramid' ? '平均每階加碼（起始資金的）' : '每次加碼（起始資金的）'}</span><div className="input-shell"><input type="number" required min={0.5} max={100} step={0.5} value={draft.amountPct || ''} onChange={num('amountPct')} /><b>%</b></div></label>
             <label className="field"><span>最多加碼次數</span><div className="input-shell"><input type="number" required min={1} max={20} step={1} value={draft.maxRungs || ''} onChange={num('maxRungs')} /><b>次</b></div></label>
+            <label className="field allocation-field"><span>加碼分配</span><div className="input-shell"><select value={draft.allocation} onChange={(event) => set('allocation', event.target.value as DipLadderSettings['allocation'])}>
+              <option value="equal">平均（每階一樣）</option>
+              <option value="pyramid">金字塔 1:2:3:4:5（越跌買越多）</option>
+            </select></div></label>
             <label className="field"><span>跌幅參考價</span><div className="input-shell"><select value={draft.reference} onChange={(event) => set('reference', event.target.value as DipLadderSettings['reference'])}>
               <option value="peak">收盤前高（創新高後重新啟用）</option>
               <option value="start">起始配置日價格（文章原版）</option>
@@ -261,7 +274,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
             <input type="checkbox" checked={draft.refill} onChange={(event) => set('refill', event.target.checked)} />
             <span>收盤回到參考價時，賣出正二把現金補回 {100 - draft.targetPct}%</span>
           </label>
-          <p className="setting-help">以 00631L 收盤價判斷、以收盤價成交；同一天跌穿多階，每階各加碼一次。現金不夠一份時，投入剩下的現金。收盤回到參考價，本輪結束、階梯重新啟用。</p>
+          <p className="setting-help">金字塔分配時，總預算不變（起始資金 × 平均每階比例 × 次數），第 k 階加碼 k 份；預設 250 萬分成 15 份，每份 16.67 萬。以 00631L 收盤價判斷、以收盤價成交；同一天跌穿多階，每階各加碼一次。現金不夠一份時，投入剩下的現金。收盤回到參考價，本輪結束、階梯重新啟用。</p>
         </div>
         <div className="setting-block">
           <h3>年線防守（選項）</h3>
@@ -313,7 +326,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
     {result && <section className="results" id="dip-results" ref={resultRef}>
       <div className="results-head">
         <div><p className="eyebrow">BUY THE DIP LADDER</p><h2>回測結果</h2></div>
-        <div className="strategy-chip">{applied.targetPct}% 正二・每跌 {applied.stepPct}% 加碼 {applied.amountPct}%<b>{refName}・{applied.refill ? '回本補現金' : '不補現金'}{applied.maMode !== 'off' ? `・年線出一半（${applied.maMode === 'pool' ? '併入現金' : '另存'}）` : ''}</b></div>
+        <div className="strategy-chip">{applied.targetPct}% 正二・每跌 {applied.stepPct}% {applied.allocation === 'pyramid' ? `金字塔加碼共 ${applied.amountPct * applied.maxRungs}%` : `加碼 ${applied.amountPct}%`}<b>{refName}・{applied.refill ? '回本補現金' : '不補現金'}{applied.maMode !== 'off' ? `・年線出一半（${applied.maMode === 'pool' ? '併入現金' : '另存'}）` : ''}</b></div>
       </div>
       <div className="metrics">
         <article className="metric primary"><span>期末資產</span><strong>{money.format(result.ending)}<small>元</small></strong><p>起始 {money.format(result.initial)} 元</p></article>
@@ -399,6 +412,7 @@ export default function DipLadderStrategy({ baseRows, leveragedRows }: { baseRow
       <ol>
         <li><b>起始配置</b><p>起始配置日以 00631L 收盤價買進設定比例（預設 70%），其餘留現金；現金依年利率日複利計息。</p></li>
         <li><b>階梯加碼</b><p>00631L 收盤價相對參考價每多跌一個級距（預設 10 個百分點），以當天收盤價加碼一份「起始資金 × 加碼比例」（預設 5%＝50 萬）。每階只觸發一次，同一天跌穿多階就各加碼一次；現金不足一份時投入剩下的現金。</p></li>
+        <li><b>加碼分配</b><p>平均：每階加碼一樣多。金字塔：總預算相同，第 k 階加碼 k 份（1:2:3:4:5），越跌買越多。真的跌到最後一階時，金字塔的平均成本較低、回本價也較低；只跌一兩階時，金字塔投入的錢比較少。</p></li>
         <li><b>參考價與重新啟用</b><p>預設用收盤前高：收盤創新高就更新參考價。也可改成起始配置日的價格（文章原版），之後所有跌幅都以那天為準。收盤回到參考價時，本輪結束、階梯重新啟用。</p></li>
         <li><b>（選項）補回現金</b><p>收盤回到參考價、且本輪有加碼過時，賣出正二把配置調回起始比例，讓下一次大跌還有現金可用。賣出計入手續費與 0.1% 證交稅。</p></li>
         <li><b>（選項）年線防守</b><p>0050 以含息還原價計算 240 日均線。收盤跌破年線，下一個交易日開盤賣出一半 00631L；收盤站回年線，下一個交易日開盤買回。賣得的錢可以併入加碼現金，或另外保留到站回年線才買回。賣出計入手續費與 0.1% 證交稅。</p></li>

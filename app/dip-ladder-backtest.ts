@@ -19,6 +19,20 @@ import type { OhlcRow } from './price-adjustments';
  *    起始配置日若已在年線下，只先買一半。
  */
 export type MaMode = 'off' | 'pool' | 'side';
+/** equal＝每階一樣；pyramid＝第 k 階加碼 k 份（1:2:3:4:5），總預算相同 */
+export type Allocation = 'equal' | 'pyramid';
+
+/**
+ * 每一階的加碼金額（元）。總預算＝起始資金 × 每次加碼比例 × 階數，
+ * 金字塔把同一筆預算按 1:2:…:N 分到各階。
+ */
+export function rungAmounts(settings: Pick<DipLadderSettings, 'capitalWan' | 'amountPct' | 'maxRungs' | 'allocation'>) {
+  const n = Math.max(1, Math.floor(settings.maxRungs));
+  const budget = settings.capitalWan * 10_000 * settings.amountPct / 100 * n;
+  if (settings.allocation !== 'pyramid') return Array.from({ length: n }, () => budget / n);
+  const units = n * (n + 1) / 2;
+  return Array.from({ length: n }, (_, index) => budget * (index + 1) / units);
+}
 
 export type DipLadderSettings = {
   capitalWan: number;
@@ -29,6 +43,7 @@ export type DipLadderSettings = {
   reference: 'peak' | 'start';
   refill: boolean;
   maMode: MaMode;
+  allocation: Allocation;
   cashRatePct: number;
   commissionPct: number;
   discount: number;
@@ -203,7 +218,7 @@ export function runDipLadderBacktest(rows: OhlcRow[], settings: DipLadderSetting
 
   const initial = settings.capitalWan * 10_000;
   const target = settings.targetPct / 100;
-  const rungAmount = initial * settings.amountPct / 100;
+  const amounts = rungAmounts(settings);
   const buyFee = (settings.commissionPct / 100) * (settings.discount / 10);
   const sellCost = buyFee + settings.taxPct / 100;
   const dailyRate = settings.cashRatePct / 100;
@@ -327,7 +342,7 @@ export function runDipLadderBacktest(rows: OhlcRow[], settings: DipLadderSetting
               lowTotal: shares * price + cash + side, rungs: 0, invested: 0,
             };
           }
-          const spend = Math.min(cash, rungAmount);
+          const spend = Math.min(cash, amounts[rungsUsed - 1]);
           if (spend > 1) {
             shares += spend / (1 + buyFee) / price;
             cash -= spend;
@@ -412,17 +427,17 @@ export function runDipLadderBacktest(rows: OhlcRow[], settings: DipLadderSetting
  */
 export function projectLadder(
   state: LadderState,
-  settings: Pick<DipLadderSettings, 'stepPct' | 'maxRungs' | 'amountPct' | 'capitalWan'>,
+  settings: Pick<DipLadderSettings, 'stepPct' | 'maxRungs' | 'amountPct' | 'capitalWan' | 'allocation'>,
   buyFee = 0,
 ): LadderProjection {
-  const rungAmount = settings.capitalWan * 10_000 * settings.amountPct / 100;
+  const amounts = rungAmounts(settings);
   let shares = state.shares;
   let cash = state.cash;
   const buys: LadderProjection['buys'] = [];
   const bottomPrice = state.refPrice * (1 - settings.maxRungs * settings.stepPct / 100);
   for (let rung = state.rungsUsed + 1; rung <= settings.maxRungs; rung += 1) {
     const price = state.refPrice * (1 - rung * settings.stepPct / 100);
-    const amount = Math.min(cash, rungAmount);
+    const amount = Math.min(cash, amounts[rung - 1]);
     if (amount > 1) {
       shares += amount / (1 + buyFee) / price;
       cash -= amount;

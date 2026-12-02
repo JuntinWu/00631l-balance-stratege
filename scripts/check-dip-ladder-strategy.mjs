@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { adjust0050ForSplits, adjust00631LForSplits } from '../app/price-adjustments.ts';
-import { projectLadder, runDipLadderBacktest } from '../app/dip-ladder-backtest.ts';
+import { projectLadder, rungAmounts, runDipLadderBacktest } from '../app/dip-ladder-backtest.ts';
 
 const close = (actual, expected, tolerance, message) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: got ${actual}, expected ${expected}`);
 
 const article = {
   capitalWan: 1000, targetPct: 70, stepPct: 10, amountPct: 5, maxRungs: 5,
-  reference: 'start', refill: false, maMode: 'off', cashRatePct: 0,
+  reference: 'start', refill: false, maMode: 'off', allocation: 'equal', cashRatePct: 0,
   commissionPct: 0, discount: 10, taxPct: 0, startDate: '2000-01-01', endDate: '2099-12-31',
 };
 
@@ -28,6 +28,18 @@ const at = (price) => projection.scenarios.find((row) => Math.abs(row.price - pr
 close(at(60), 6_936_905, 1, '60 元 → 693.69 萬');
 close(at(80), 9_082_540, 1, '80 元 → 908.25 萬');
 close(at(100), 11_228_175, 1, '100 元 → 1,122.82 萬');
+
+// 1b. 金字塔 1:2:3:4:5：同樣 250 萬，每份 16.67 萬（阿良的正二人生）
+const pyramidAmounts = rungAmounts({ ...article, allocation: 'pyramid' });
+[166_667, 333_333, 500_000, 666_667, 833_333].forEach((v, i) => close(pyramidAmounts[i], v, 1, `pyramid rung ${i + 1}`));
+close(pyramidAmounts.reduce((a, b) => a + b, 0), 2_500_000, 0.01, 'pyramid budget is still 250 萬');
+const pyramid = projectLadder(
+  { price: 100, shares: 70_000, cash: 3_000_000, refPrice: 100, rungsUsed: 0, refTotal: 10_000_000 },
+  { ...article, allocation: 'pyramid' },
+);
+close(pyramid.bottomAsset, 5_546_958, 1, '金字塔正二市值 at 50 元 (554.70 萬)');
+close(pyramid.bottomTotal, 6_046_958, 1, '金字塔總資產 at 50 元 (604.70 萬)');
+close(pyramid.breakevenPrice, 85.63, 0.01, '金字塔回本價 85.63 元');
 
 // 2. 回測引擎跑同一條價格路徑，結果要和簡化模型一致
 const day = (i) => new Date(Date.UTC(2020, 0, 1 + i)).toISOString().slice(0, 10);
@@ -53,17 +65,22 @@ const refillTrade = refill.trades.find((trade) => trade.kind === 'refill');
 assert.ok(refillTrade && refillTrade.date === day(13), 'refill happens when the price gets back to the reference');
 close(refillTrade.ratio, 70, 0.01, 'refill restores the 70% target');
 
+const pyramidRun = runDipLadderBacktest(rows, { ...article, allocation: 'pyramid' });
+close(pyramidRun.curve[7].total, 6_046_958, 1, 'backtest total at 50 元 with the pyramid');
+assert.deepEqual(pyramidRun.trades.filter((t) => t.kind === 'dip').map((t) => Math.round(t.amount)), [166_667, 333_333, 500_000, 666_667, 833_333]);
+
 // 3. 真實 00631L 資料
 const real = adjust00631LForSplits(JSON.parse(await readFile(new URL('../public/data/00631L.json', import.meta.url), 'utf8'))).rows;
 const settings = { ...article, reference: 'peak', commissionPct: 0.1425, discount: 1.8, taxPct: 0.1, cashRatePct: 1 };
-for (const variant of [{ refill: false }, { refill: true }, { reference: 'start' }]) {
+for (const variant of [{ refill: false }, { refill: true }, { reference: 'start' }, { allocation: 'pyramid' }, { allocation: 'pyramid', refill: true }]) {
   const result = runDipLadderBacktest(real, { ...settings, ...variant });
+  const cap = variant.allocation === 'pyramid' ? 833_334 : 500_000.01;
   assert.ok(result.curve.length > 2800, 'expected a full-history daily curve');
   assert.ok(result.curve.every((p) => p.asset >= 0 && p.cash >= -0.01), 'positions must never become negative');
-  assert.ok(result.trades.filter((t) => t.kind === 'dip').every((t) => t.amount <= 500_000 + 0.01), 'each rung is capped at 50 萬');
+  assert.ok(result.trades.filter((t) => t.kind === 'dip').every((t) => t.amount <= cap), 'each rung is capped at its own amount');
   assert.ok(Number.isFinite(result.ending) && result.ending > 0 && Number.isFinite(result.hold.ending));
   for (const c of result.cycles) {
-    assert.ok(c.rungs >= 1 && c.rungs <= 5 && c.invested <= c.rungs * 500_000 + 0.01, 'cycle bookkeeping');
+    assert.ok(c.rungs >= 1 && c.rungs <= 5 && c.invested <= 2_500_000 + 0.01, 'cycle bookkeeping');
     if (c.assetRecoveredDate && c.priceRecoveredDate) assert.ok(c.assetRecoveredDate <= c.priceRecoveredDate, 'assets never recover after the price');
   }
   console.log(`PASS ${JSON.stringify(variant)}: ${result.dipCount} dip buys, ${result.cycles.length} cycles, ending ${Math.round(result.ending / 1e4)} 萬 vs 七三不加碼 ${Math.round(result.hold.ending / 1e4)} 萬, MDD ${Math.round(result.mddAmount / 1e4)} 萬 vs ${Math.round(result.hold.mddAmount / 1e4)} 萬`);
@@ -94,4 +111,4 @@ for (const maMode of ['pool', 'side']) {
 const belowStart = runDipLadderBacktest(real, { ...settings, maMode: 'side', startDate: '2026-11-20' }, base);
 close(belowStart.curve[0].ratio, 35, 0.5, 'start below the year line with half the 00631L');
 
-console.log('PASS: article model 536.41 萬 / 586.41 萬 / 88.55 元');
+console.log('PASS: article model 536.41 萬 / 586.41 萬 / 88.55 元；金字塔 554.70 萬 / 604.70 萬 / 85.63 元');
